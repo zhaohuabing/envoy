@@ -27,18 +27,13 @@ The :ref:`admin message <envoy_v3_api_msg_config.bootstrap.v3.Admin>` is require
 the administration server.
 
 The ``address`` key specifies the listening :ref:`address <envoy_v3_api_file_envoy/config/core/v3/address.proto>`
-which in the demo configuration is ``0.0.0.0:9901``.
+which in this example configuration is ``127.0.0.1:9901``.
 
-In this example, the logs are simply discarded.
-
-.. code-block:: yaml
-   :emphasize-lines: 4-5
-
-   admin:
-     address:
-       socket_address:
-         address: 0.0.0.0
-         port_value: 9901
+.. yamlinclude:: /_configs/repo/admin-interface.yaml
+   :path: admin.address
+   :emphasize:
+      socket_address.address
+      socket_address.port_value
 
 .. warning::
 
@@ -49,6 +44,17 @@ In this example, the logs are simply discarded.
 
    You may wish to restrict the network address the admin server listens to in your own deployment as part
    of your strategy to limit access to this endpoint.
+
+You can also restrict which admin endpoints are exposed using
+:ref:`allow_paths <envoy_v3_api_field_config.bootstrap.v3.Admin.allow_paths>`.
+This is useful when the admin listener is used for limited purposes, such as a readiness probe.
+
+Use ``prefix`` matchers for endpoints that are commonly queried with parameters (for example
+``/stats?filter=...``).
+
+.. yamlinclude:: /_configs/repo/admin-interface.yaml
+   :path: admin
+   :emphasize: allow_paths
 
 
 ``stat_prefix``
@@ -66,11 +72,13 @@ In the :download:`envoy-demo.yaml <_include/envoy-demo.yaml>` the listener is co
 :ref:`stat_prefix <envoy_v3_api_field_extensions.filters.network.http_connection_manager.v3.HttpConnectionManager.stat_prefix>`
 of ``ingress_http``.
 
-.. literalinclude:: _include/envoy-demo.yaml
-    :language: yaml
-    :linenos:
-    :lines: 1-29
-    :emphasize-lines: 13-14
+.. yamlinclude:: _include/envoy-demo.yaml
+    :path:
+       static_resources.listeners[name=listener_0]
+       filter_chains[0]
+       filters[name=envoy.filters.network.http_connection_manager]
+       typed_config
+    :emphasize: stat_prefix
 
 .. _start_quick_start_admin_config_dump:
 

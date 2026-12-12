@@ -21,11 +21,18 @@ Example configuration
 
 Example filter configuration:
 
-.. literalinclude:: ../../../start/sandboxes/_include/wasm-cc/envoy.yaml
-    :language: yaml
-    :lines: 24-49
-    :emphasize-lines: 4-21
-    :linenos:
-    :caption: :download:`wasm envoy.yaml <../../../start/sandboxes/_include/wasm-cc/envoy.yaml>`
+.. yamlinclude:: ../../../start/sandboxes/_include/wasm-cc/envoy.yaml
+    :path:
+       static_resources.listeners[name=listener_0]
+       filter_chains[0]
+       filters[name=envoy.filters.network.http_connection_manager]
+       typed_config.http_filters[name=envoy.filters.http.wasm]
 
-The preceding snippet configures a filter from a Wasm binary on local disk.
+Example upstream filter configuration:
+
+.. yamlinclude:: ../../../start/sandboxes/_include/wasm-cc/envoy.yaml
+    :path: static_resources.clusters[name=web_service_with_wasm_filter]
+    :emphasize:
+       typed_extension_protocol_options."envoy.extensions.upstreams.http.v3.HttpProtocolOptions".http_filters[name=envoy.filters.http.wasm]
+
+The preceding snippets configures a filter from a Wasm binary on local disk.

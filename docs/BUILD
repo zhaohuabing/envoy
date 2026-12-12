@@ -1,204 +1,365 @@
-load(
-    "//bazel:envoy_build_system.bzl",
-    "envoy_package",
-)
-load("@rules_pkg//:mappings.bzl", "pkg_filegroup", "pkg_files")
-load("@rules_pkg//:pkg.bzl", "pkg_tar")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
+load("@docs_pip3//:requirements.bzl", "requirement")
+load("@envoy//bazel:envoy_rbe.bzl", "envoy_exec_properties")
+load("@envoy_toolshed//dependency:macros.bzl", "module_deps_json", "module_updater")
+load("@envoy_toolshed//sphinx:sphinx.bzl", "sphinx_generated_sources", "sphinx_html", "sphinx_sources", "sphinx_sources_tar")
 
 licenses(["notice"])  # Apache 2
 
+# Emit `foo` rather than `foo.html` links. Off by default so PR previews,
+# local builds and anything rendered straight from a file/object store keep
+# working. envoy-website turns it on and serves `/foo` from `foo.html`.
+bool_flag(
+    name = "pretty_links",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+string_flag(
+    name = "sphinx_args",
+    build_setting_default = "",
+    visibility = ["//visibility:public"],
+)
+
+string_flag(
+    name = "build_sha",
+    build_setting_default = "",
+    visibility = ["//visibility:public"],
+)
+
+string_flag(
+    name = "docs_tag",
+    build_setting_default = "",
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "with_pretty_links",
+    flag_values = {":pretty_links": "True"},
+)
+
+_LINK_SUFFIX_ENV = select({
+    ":with_pretty_links": {"ENVOY_DOCS_LINK_SUFFIX": ""},
+    "//conditions:default": {},
+})
+
 exports_files([
-    "protodoc_manifest.yaml",
+    ".bazelrc",
+    "MODULE.bazel",
+    "MODULE.bazel.lock",
     "v2_mapping.json",
     "empty_extensions.json",
     "redirects.txt",
-    "VERSION",
 ])
 
-envoy_package()
+module_deps_json(
+    name = "module_deps",
+    lockfile = "//:MODULE.bazel.lock",
+    module_file = "//:MODULE.bazel",
+)
+
+module_updater(
+    name = "update_module",
+    bazelrc = "@envoy//:.bazelrc",
+    dependencies = ":module_deps",
+    module_file = "//:MODULE.bazel",
+)
 
 filegroup(
     name = "configs",
     srcs = glob(
         ["root/**/*.yaml"],
         exclude = [
+            "root/_configs/go/*",
             "root/**/envoy-dynamic-cds-demo.yaml",
             "root/**/envoy-dynamic-lds-demo.yaml",
             "root/**/envoy-dynamic-filesystem-demo.yaml",
-            # TODO(phlax/windows-dev): figure out how to get this working on windows
-            #      "Error: unable to read file: /etc/ssl/certs/ca-certificates.crt"
+            "root/operations/_include/traffic_tapping_*.yaml",
+            "root/configuration/http/http_filters/_include/checksum_filter.yaml",
+            "root/configuration/http/http_filters/_include/client_cert_filter.yaml",
+            "root/configuration/http/http_filters/_include/ai-protocol-manager-token-usage-cel.yaml",
             "root/configuration/http/http_filters/_include/dns-cache-circuit-breaker.yaml",
+            "root/configuration/http/http_filters/_include/geoip-filter.yaml",
+            "root/configuration/listeners/network_filters/_include/geoip-network-filter.yaml",
+            "root/configuration/http/http_filters/_include/http-cache-configuration-fs.yaml",
+            "root/configuration/http/http_filters/_include/http-cache-v2-configuration-fs.yaml",
+            "root/configuration/other_features/_include/hyperscan_matcher.yaml",
+            "root/configuration/other_features/_include/hyperscan_matcher_multiple.yaml",
+            "root/configuration/other_features/_include/hyperscan_regex_engine.yaml",
+            "root/configuration/other_features/_include/qatzip.yaml",
+            "root/configuration/other_features/_include/qatzstd.yaml",
             "root/intro/arch_overview/security/_include/ssl.yaml",
+            "root/configuration/listeners/network_filters/_include/generic_proxy_filter.yaml",
+            "root/configuration/overview/_include/xds_api/oauth-sds-example.yaml",
+            "root/configuration/security/_include/sds-source-example.yaml",
+            "root/configuration/http/http_filters/_include/ip-tagging-filter.yaml",
+            "root/api-v3/config/contrib/load_balancing_policies/peak_ewma/_include/peak-ewma.yaml",
+            "root/configuration/http/http_filters/_include/language-filter-french.yaml",
+            "root/configuration/http/http_filters/_include/language-filter.yaml",
+            "root/configuration/listeners/listener_filters/_include/postgres-inspector-dynamic-forward-proxy.yaml",
+            "root/configuration/listeners/listener_filters/_include/postgres-inspector-ssl.yaml",
+            "root/configuration/listeners/listener_filters/_include/postgres-inspector.yaml",
+            "root/configuration/listeners/network_filters/_include/geoip-network-filter-client-ip.yaml",
+            "root/configuration/listeners/network_filters/_include/kafka-broker-filter-api-keys.yaml",
+            "root/configuration/listeners/network_filters/_include/kafka-broker-filter-mutation.yaml",
+            "root/configuration/listeners/network_filters/_include/kafka-broker-filter.yaml",
+            "root/configuration/listeners/network_filters/_include/kafka-mesh-filter.yaml",
+            "root/configuration/listeners/network_filters/_include/mysql-proxy-filter-rbac.yaml",
+            "root/configuration/listeners/network_filters/_include/mysql-proxy-filter.yaml",
+            "root/configuration/listeners/network_filters/_include/postgres-proxy-filter-rbac.yaml",
+            "root/configuration/listeners/network_filters/_include/postgres-proxy-filter.yaml",
+            "root/configuration/observability/stat_sinks/_include/kafka-stat-sink.yaml",
+            "root/configuration/other_features/_include/istio-hbone.yaml",
+            "root/configuration/security/_include/secret-xds-certificate-rotation-poll.yaml",
+            "root/configuration/security/_include/secret-xds-certificate-rotation.yaml",
+            "root/configuration/http/http_filters/_include/priority-load-shed-filter.yaml",
+            "root/configuration/listeners/udp_filters/_include/udp-proxy-gso.yaml",
+            "root/configuration/other_features/_include/sockmap-socket-interface.yaml",
+            "root/configuration/http/http_filters/_include/filter-chain-filter-hybrid.yaml",
+            "root/configuration/http/http_filters/_include/filter-chain-filter-multiple.yaml",
+            "root/configuration/http/http_filters/_include/jwt-authn-extract-only-rbac.yaml",
+            "root/configuration/http/http_filters/_include/mcp-filter.yaml",
+            "root/configuration/http/http_filters/_include/rate-limit-quota-filter-configuration.yaml",
+            "root/configuration/http/http_filters/_include/rate-limit-quota-filter-grpc-status.yaml",
+            "root/configuration/http/http_filters/_include/upstream-rbac-filter.yaml",
+            "root/configuration/listeners/listener_filters/_include/proxy-protocol-filter-state.yaml",
+            "root/configuration/listeners/network_filters/_include/rbac-filter-tcp-proxy.yaml",
+            "root/configuration/operations/overload_manager/_include/container_cpu_utilization_monitor_overload.yaml",
+            "root/configuration/operations/overload_manager/_include/cpu_utilization_monitor_overload.yaml",
+            "root/intro/arch_overview/security/_include/rbac-condition.yaml",
         ],
     ) + select({
-        "//bazel:windows_x86_64": [],
+        "@envoy//bazel:windows_x86_64": [],
         "//conditions:default": [
+            "root/configuration/http/http_filters/_include/ai-protocol-manager-token-usage-cel.yaml",
             "root/configuration/http/http_filters/_include/dns-cache-circuit-breaker.yaml",
+            "root/configuration/http/http_filters/_include/filter-chain-filter-hybrid.yaml",
+            "root/configuration/http/http_filters/_include/filter-chain-filter-multiple.yaml",
+            "root/configuration/http/http_filters/_include/jwt-authn-extract-only-rbac.yaml",
+            "root/configuration/http/http_filters/_include/mcp-filter.yaml",
+            "root/configuration/http/http_filters/_include/rate-limit-quota-filter-configuration.yaml",
+            "root/configuration/http/http_filters/_include/rate-limit-quota-filter-grpc-status.yaml",
+            "root/configuration/http/http_filters/_include/upstream-rbac-filter.yaml",
+            "root/configuration/listeners/listener_filters/_include/proxy-protocol-filter-state.yaml",
+            "root/configuration/listeners/network_filters/_include/rbac-filter-tcp-proxy.yaml",
+            "root/configuration/operations/overload_manager/_include/container_cpu_utilization_monitor_overload.yaml",
+            "root/configuration/operations/overload_manager/_include/cpu_utilization_monitor_overload.yaml",
+            "root/intro/arch_overview/security/_include/rbac-condition.yaml",
             "root/intro/arch_overview/security/_include/ssl.yaml",
         ],
+    }) + select({
+        # The GSO writer is only there with QUIC, on Linux.
+        "@envoy//bazel:http3_enabled_and_linux": [
+            "root/configuration/listeners/udp_filters/_include/udp-proxy-gso.yaml",
+        ],
+        "//conditions:default": [],
+    }) + select({
+        # The sockmap socket interface is only there on Linux.
+        "@envoy//bazel:linux": [
+            "root/configuration/other_features/_include/sockmap-socket-interface.yaml",
+        ],
+        "//conditions:default": [],
     }),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "contrib_configs",
+    srcs = [
+        "root/api-v3/config/contrib/load_balancing_policies/peak_ewma/_include/peak-ewma.yaml",
+        "root/configuration/http/http_filters/_include/checksum_filter.yaml",
+        "root/configuration/http/http_filters/_include/client_cert_filter.yaml",
+        "root/configuration/http/http_filters/_include/language-filter.yaml",
+        "root/configuration/http/http_filters/_include/language-filter-french.yaml",
+        "root/configuration/listeners/listener_filters/_include/postgres-inspector.yaml",
+        "root/configuration/listeners/listener_filters/_include/postgres-inspector-dynamic-forward-proxy.yaml",
+        "root/configuration/listeners/listener_filters/_include/postgres-inspector-ssl.yaml",
+        "root/configuration/listeners/network_filters/_include/generic_proxy_filter.yaml",
+        "root/configuration/listeners/network_filters/_include/kafka-broker-filter.yaml",
+        "root/configuration/listeners/network_filters/_include/kafka-broker-filter-api-keys.yaml",
+        "root/configuration/listeners/network_filters/_include/kafka-broker-filter-mutation.yaml",
+        "root/configuration/listeners/network_filters/_include/kafka-mesh-filter.yaml",
+        "root/configuration/listeners/network_filters/_include/mysql-proxy-filter.yaml",
+        "root/configuration/listeners/network_filters/_include/mysql-proxy-filter-rbac.yaml",
+        "root/configuration/listeners/network_filters/_include/postgres-proxy-filter.yaml",
+        "root/configuration/listeners/network_filters/_include/postgres-proxy-filter-rbac.yaml",
+        "root/configuration/observability/stat_sinks/_include/kafka-stat-sink.yaml",
+        "root/configuration/other_features/_include/istio-hbone.yaml",
+    ] + select({
+        "@envoy//bazel:windows_x86_64": [],
+        "//conditions:default": glob(["root/_configs/go/*.yaml"]),
+    }),
+    visibility = ["//visibility:public"],
 )
 
 filegroup(
     name = "proto_examples",
     srcs = glob(["root/**/*.pb"]),
+    visibility = ["//visibility:public"],
 )
 
-genrule(
-    name = "v2_redirects",
-    outs = ["v2_redirects.txt"],
-    cmd = """
-    jq -r 'with_entries(.key |= sub("^envoy/";"api-v3/"))
-          | with_entries(.value |= sub("^envoy/";"api-v2/"))
-          | to_entries[]
-          | "\\(.value)\t\t\\(.key)"' \\
-        $(location :v2_mapping.json) > $@
-    """,
-    tools = [":v2_mapping.json"],
-)
-
-genrule(
-    name = "redirects",
-    outs = ["envoy-redirects.txt"],
-    cmd = """
-    cat $(location :redirects.txt) > $@ \\
-    && cat $(location :v2_redirects) >> $@
-    """,
-    tools = [
-        ":redirects.txt",
-        ":v2_redirects",
-    ],
-)
-
-genrule(
+sphinx_generated_sources(
     name = "extensions_security_rst",
     srcs = [
-        "//source/extensions:extensions_metadata.yaml",
-        "//contrib:extensions_metadata.yaml",
+        "@envoy//contrib:extensions_metadata.yaml",
+        "@envoy//source/extensions:extensions_metadata.yaml",
     ],
-    outs = ["extensions_security_rst.tar"],
-    cmd = """
-    $(location //tools/docs:generate_extensions_security_rst) \\
-        $(location //source/extensions:extensions_metadata.yaml) \\
-        $(location //contrib:extensions_metadata.yaml) $@
-    """,
-    tools = ["//tools/docs:generate_extensions_security_rst"],
+    args = [
+        "$(location @envoy//source/extensions:extensions_metadata.yaml)",
+        "$(location @envoy//contrib:extensions_metadata.yaml)",
+    ],
+    tool = "//tools:generate_extensions_security_rst",
 )
 
-genrule(
+sphinx_generated_sources(
     name = "external_deps_rst",
-    srcs = [
-        "//bazel:repository_locations.bzl",
-        "@envoy_api//bazel:repository_locations.bzl",
-        "@envoy_api//bazel:repository_locations_utils.bzl",
-    ],
-    outs = ["external_deps_rst.tar"],
-    cmd = "$(location //tools/docs:generate_external_deps_rst) $@",
-    tools = ["//tools/docs:generate_external_deps_rst"],
+    srcs = ["@envoy//bazel:all_repository_locations"],
+    args = ["$(location @envoy//bazel:all_repository_locations)"],
+    tool = "//tools:generate_external_deps_rst",
 )
 
-genquery(
-    name = "v3_proto_srcs",
-    expression = "labels(srcs, labels(deps, @envoy_api//:v3_protos))",
-    scope = ["@envoy_api//:v3_protos"],
-)
-
-genrule(
+sphinx_generated_sources(
     name = "empty_protos_rst",
     srcs = [":empty_extensions.json"],
-    outs = ["empty_protos_rst.tar"],
-    cmd = """
-    $(location //tools/protodoc:generate_empty) \\
-        $(location empty_extensions.json) $@
-    """,
-    tools = ["//tools/protodoc:generate_empty"],
+    args = ["$(location :empty_extensions.json)"],
+    tool = "//tools/protodoc:generate_empty",
 )
 
-genrule(
-    name = "api_rst",
+sphinx_generated_sources(
+    name = "version_histories",
     srcs = [
-        "//tools/protodoc:api_v3_protodoc",
-        ":v3_proto_srcs",
+        ":versions.yaml",
+        "@envoy//:VERSION.txt",
+        "@envoy//changelogs",
+        "@envoy//changelogs:changelogs.yaml",
     ],
-    outs = ["api_rst.tar"],
-    cmd = """
-    $(location //tools/docs:generate_api_rst) \\
-        $(location v3_proto_srcs) $(locations //tools/protodoc:api_v3_protodoc) $@
-    """,
-    tools = ["//tools/docs:generate_api_rst"],
+    args = [
+        "--version_file=$(location @envoy//:VERSION.txt)",
+        "--versions=$(location :versions.yaml)",
+    ],
+    prefix = "version_history",
+    tool = "//tools:generate_version_histories",
 )
 
-pkg_files(
+sphinx_sources(
     name = "sphinx_base",
-    srcs = glob(
-        [
-            "conf.py",
-            "_ext/*",
-        ],
-    ) + [":redirects"],
-    strip_prefix = "/docs",
+    srcs = [
+        ":conf.py",
+        ":redirects.txt",
+        ":versions.yaml",
+    ],
 )
 
-pkg_files(
+sphinx_sources(
     name = "sphinx_root",
-    srcs = glob(["root/**/*"]),
-    strip_prefix = "/docs/root",
+    srcs = glob([
+        "root/**/*.css",
+        "root/**/*.html",
+        "root/**/*.ico",
+        "root/**/*.jpeg",
+        "root/**/*.jpg",
+        "root/**/*.js",
+        "root/**/*.json",
+        "root/**/*.pb",
+        "root/**/*.png",
+        "root/**/*.proto",
+        "root/**/*.rst",
+        "root/**/*.svg",
+        "root/**/*.yaml",
+    ]) + ["root/_pygments/style.py"],
+    strip_prefix = "root",
 )
 
-# TODO(phlax): this appears unused, fix or remove
-pkg_files(
-    name = "google_vrp_config",
-    srcs = ["//configs:google-vrp/envoy-edge.yaml"],
-    prefix = "config/best_practices",
+sphinx_sources(
+    name = "sphinx_inventories",
+    srcs = glob(["inventories/**/*.inv"]),
+)
+
+sphinx_sources(
+    name = "repo_configs",
+    srcs = ["@envoy//configs:files"],
+    prefix = "_configs/repo",
     strip_prefix = "/configs",
 )
 
-pkg_files(
-    name = "examples_rst",
-    srcs = ["//examples:files"],
-    prefix = "start/sandboxes/_include",
-    strip_prefix = "/examples",
-)
-
-pkg_filegroup(
+sphinx_sources(
     name = "rst_files",
-    srcs = [
-        ":examples_rst",
-        ":sphinx_base",
-        ":sphinx_root",
-    ],
-)
-
-pkg_tar(
-    name = "rst",
-    srcs = [":rst_files"],
-    extension = "tar",
     deps = [
-        ":api_rst",
         ":empty_protos_rst",
         ":extensions_security_rst",
         ":external_deps_rst",
+        ":repo_configs",
+        ":sphinx_base",
+        ":sphinx_inventories",
+        ":sphinx_root",
+        ":version_histories",
+        "//tools/protodoc:api_v3_protodoc",
+        "@envoy-examples//_docs:sources",
     ],
 )
 
-genrule(
+# The docs build does not use this: it is for consumers of the rst.
+sphinx_sources_tar(
+    name = "rst",
+    srcs = [":rst_files"],
+    out = "rst.tar.gz",
+)
+
+# Sphinx builds in parallel (`-j auto`), which needs more than the single core (and 3GiB) of an
+# action on the default pool.
+SPHINX_EXEC_PROPERTIES = envoy_exec_properties(
+    rbe_pool = "linux_x64_large",
+    test = False,
+)
+
+# Sphinx, and the theme and the extensions that `conf.py` uses.
+SPHINX_DEPS = [
+    "@envoy_toolshed//sphinx/ext:yaml_include",
+    requirement("pyyaml"),
+    requirement("sphinx"),
+    requirement("sphinx-copybutton"),
+    requirement("sphinx-rtd-theme"),
+    requirement("sphinx-tabs"),
+    requirement("sphinxcontrib-httpdomain"),
+    requirement("sphinxcontrib-jquery"),
+    requirement("sphinxext-rediraffe"),
+]
+
+sphinx_html(
+    name = "html_release",
+    srcs = [":rst_files"],
+    out = "html_release.tar.gz",
+    # Build sha/tag may be supplied with --@envoy-docs//:build_sha=<sha> and
+    # --@envoy-docs//:docs_tag=<tag>. When unset, stamped builds fall back to workspace status
+    # (ENVOY_BUILD_SCM_REVISION), BUILD_DOCS_SHA, and BUILD_DOCS_TAG environment variables.
+    build_sha = ":build_sha",
+    docs_tag = ":docs_tag",
+    env = _LINK_SUFFIX_ENV,
+    exec_properties = SPHINX_EXEC_PROPERTIES,
+    sphinx_args_flag = ":sphinx_args",
+    stamp = 1,
+    version_file = "@envoy//:VERSION.txt",
+    visibility = ["//visibility:public"],
+    deps = SPHINX_DEPS,
+)
+
+# No git stamping, speeds up local dev switching branches
+sphinx_html(
     name = "html",
-    outs = ["html.tar"],
-    cmd = """
-    $(location //tools/docs:sphinx_runner) \\
-         --build_sha="$${BUILD_SHA:-}" \\
-         --docs_tag="$${DOCS_TAG:-}" \\
-         --version_file=$(location //:VERSION) \\
-         --validator_path=$(location //tools/config_validation:validate_fragment) \\
-         --descriptor_path=$(location //tools/type_whisperer:all_protos_with_ext_pb_text.pb_text) \\
-         $(location rst) \\
-         $@
-    """,
-    exec_tools = [
-        "//tools/docs:sphinx_runner",
-        ":rst",
-        "//tools/config_validation:validate_fragment",
-        "//tools/type_whisperer:all_protos_with_ext_pb_text.pb_text",
-        "//:VERSION",
-    ],
+    srcs = [":rst_files"],
+    out = "html.tar.gz",
+    build_sha = ":build_sha",
+    docs_tag = ":docs_tag",
+    env = _LINK_SUFFIX_ENV,
+    exec_properties = SPHINX_EXEC_PROPERTIES,
+    sphinx_args_flag = ":sphinx_args",
+    version_file = "@envoy//:VERSION.txt",
+    visibility = ["//visibility:public"],
+    deps = SPHINX_DEPS,
+)
+
+alias(
+    name = "envoy-docs",
+    actual = ":html_release",
+    visibility = ["//visibility:public"],
 )

@@ -8,6 +8,12 @@ protocol.
 
 When the files are changed on the filesystem, Envoy will automatically update its configuration.
 
+.. note::
+
+   Envoy only updates when the configuration file is replaced by a file move, and not when the file is edited in place.
+
+   It is implemented this way to ensure configuration consistency.
+
 At a minimum, you will need to start Envoy configured with the following sections:
 
 - :ref:`node <start_quick_start_dynamic_fs_node>` to uniquely identify the proxy node.
@@ -32,11 +38,8 @@ The following sections walk through the dynamic configuration provided in the
 
 The :ref:`node <envoy_v3_api_field_config.bootstrap.v3.Bootstrap.node>` should specify ``cluster`` and ``id``.
 
-.. literalinclude:: _include/envoy-dynamic-filesystem-demo.yaml
-    :language: yaml
-    :linenos:
-    :lines: 1-5
-    :emphasize-lines: 1-3
+.. yamlinclude:: _include/envoy-dynamic-filesystem-demo.yaml
+    :path: node
 
 .. _start_quick_start_dynamic_fs_dynamic_resources:
 
@@ -48,12 +51,8 @@ where to load dynamic configuration from.
 
 In this example, the configuration is provided by the ``yaml`` files set below.
 
-.. literalinclude:: _include/envoy-dynamic-filesystem-demo.yaml
-    :language: yaml
-    :linenos:
-    :lines: 3-11
-    :lineno-start: 3
-    :emphasize-lines: 3-7
+.. yamlinclude:: _include/envoy-dynamic-filesystem-demo.yaml
+    :path: dynamic_resources
 
 .. _start_quick_start_dynamic_fs_dynamic_lds:
 
@@ -70,10 +69,26 @@ All domains and paths are matched and routed to the ``service_envoyproxy_io`` cl
 
 The ``host`` headers are rewritten to ``www.envoyproxy.io``
 
-.. literalinclude:: _include/envoy-dynamic-lds-demo.yaml
-    :language: yaml
-    :linenos:
-    :emphasize-lines: 6-7, 20-21, 24, 26-27
+.. yamlinclude:: _include/envoy-dynamic-lds-demo.yaml
+    :emphasize:
+       resources[0].address.socket_address
+       resources[0]
+          filter_chains[0]
+          filters[0]
+          typed_config.route_config.virtual_hosts[0]
+          domains
+       resources[0]
+          filter_chains[0]
+          filters[0]
+          typed_config.route_config.virtual_hosts[0]
+          routes[0]
+          match.prefix
+       resources[0]
+          filter_chains[0]
+          filters[0]
+          typed_config.route_config.virtual_hosts[0]
+          routes[0]
+          route
 
 .. _start_quick_start_dynamic_fs_dynamic_cds:
 
@@ -86,7 +101,16 @@ In the following example of a :download:`dynamic CDS file <_include/envoy-dynami
 the ``example_proxy_cluster`` :ref:`cluster <envoy_v3_api_msg_config.cluster.v3.Cluster>`
 proxies over ``TLS`` to https://www.envoyproxy.io.
 
-.. literalinclude:: _include/envoy-dynamic-cds-demo.yaml
-    :language: yaml
-    :linenos:
-    :emphasize-lines: 11, 17-18, 22-23
+.. yamlinclude:: _include/envoy-dynamic-cds-demo.yaml
+    :emphasize:
+       resources[0].load_assignment.cluster_name
+       resources[0]
+          load_assignment.endpoints[0]
+          lb_endpoints[0]
+          endpoint.address.socket_address
+       resources[0].transport_socket.typed_config
+
+.. seealso::
+
+   :ref:`atomic swaps <config_runtime_symbolic_link_swap>`
+      Details about how runtime configuration is updated.

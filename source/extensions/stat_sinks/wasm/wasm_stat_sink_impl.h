@@ -17,26 +17,20 @@ using Envoy::Extensions::Common::Wasm::PluginSharedPtr;
 
 class WasmStatSink : public Stats::Sink {
 public:
-  WasmStatSink(const PluginSharedPtr& plugin, PluginHandleSharedPtr singleton)
-      : plugin_(plugin), singleton_(singleton) {}
+  WasmStatSink(Common::Wasm::PluginConfigPtr plugin_config)
+      : plugin_config_(std::move(plugin_config)) {}
 
-  void flush(Stats::MetricSnapshot& snapshot) override {
-    singleton_->wasmHandle()->wasm()->onStatsUpdate(plugin_, snapshot);
+  // The Wasm stats update ABI only exposes flat stat names, so the fixed tags are not used.
+  void flush(Stats::MetricSnapshot& snapshot, Stats::TagSpan) override {
+    if (Common::Wasm::Wasm* wasm = plugin_config_->wasm(); wasm != nullptr) {
+      wasm->onStatsUpdate(plugin_config_->plugin(), snapshot);
+    }
   }
 
-  void setSingleton(PluginHandleSharedPtr singleton) {
-    ASSERT(singleton != nullptr);
-    singleton_ = singleton;
-  }
-
-  void onHistogramComplete(const Stats::Histogram& histogram, uint64_t value) override {
-    (void)histogram;
-    (void)value;
-  }
+  void onHistogramComplete(const Stats::Histogram&, uint64_t, Stats::TagSpan) override {}
 
 private:
-  PluginSharedPtr plugin_;
-  PluginHandleSharedPtr singleton_;
+  Common::Wasm::PluginConfigPtr plugin_config_;
 };
 
 } // namespace Wasm

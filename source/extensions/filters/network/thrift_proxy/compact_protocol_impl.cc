@@ -7,6 +7,7 @@
 #include "source/common/common/assert.h"
 #include "source/common/common/fmt.h"
 #include "source/common/common/macros.h"
+#include "source/common/runtime/runtime_features.h"
 #include "source/extensions/filters/network/thrift_proxy/buffer_helper.h"
 
 namespace Envoy {
@@ -55,7 +56,8 @@ bool CompactProtocolImpl::readMessageBegin(Buffer::Instance& buffer, MessageMeta
     throw EnvoyException(absl::StrCat("negative compact protocol message name length ", name_len));
   }
 
-  if (buffer.length() < static_cast<uint64_t>(id_size + name_len_size + name_len + 2)) {
+  if (buffer.length() < static_cast<uint64_t>(id_size) + static_cast<uint64_t>(name_len_size) +
+                            static_cast<uint64_t>(name_len) + 2UL) {
     return false;
   }
 
@@ -111,9 +113,10 @@ bool CompactProtocolImpl::peekReplyPayload(Buffer::Instance& buffer, ReplyType& 
     return false;
   }
 
-  if (id < 0 || id > std::numeric_limits<int16_t>::max()) {
+  if (id < std::numeric_limits<int16_t>::min() || id > std::numeric_limits<int16_t>::max()) {
     throw EnvoyException(absl::StrCat("invalid compact protocol field id ", id));
   }
+
   // successful response struct in field id 0, error (IDL exception) in field id greater than 0
   reply_type = id == 0 ? ReplyType::Success : ReplyType::Error;
   return true;
@@ -176,7 +179,7 @@ bool CompactProtocolImpl::readFieldBegin(Buffer::Instance& buffer, std::string& 
       return false;
     }
 
-    if (id < 0 || id > std::numeric_limits<int16_t>::max()) {
+    if (id < std::numeric_limits<int16_t>::min() || id > std::numeric_limits<int16_t>::max()) {
       throw EnvoyException(absl::StrCat("invalid compact protocol field id ", id));
     }
 
@@ -184,8 +187,13 @@ bool CompactProtocolImpl::readFieldBegin(Buffer::Instance& buffer, std::string& 
     compact_field_id = static_cast<int16_t>(id);
   } else {
     // Short form field header: 4 bits of field id delta, 4 bits of field type.
+    int32_t id = static_cast<int32_t>(last_field_id_) + static_cast<int32_t>(delta_and_type >> 4);
+    if (id > std::numeric_limits<int16_t>::max()) {
+      throw EnvoyException(absl::StrCat("invalid compact protocol field id ", id));
+    }
+
     compact_field_type = static_cast<CompactFieldType>(delta_and_type & 0x0F);
-    compact_field_id = last_field_id_ + static_cast<int16_t>(delta_and_type >> 4);
+    compact_field_id = static_cast<int16_t>(id);
   }
 
   field_type = convertCompactFieldType(compact_field_type);
@@ -407,7 +415,7 @@ bool CompactProtocolImpl::readString(Buffer::Instance& buffer, std::string& valu
     return true;
   }
 
-  if (buffer.length() < static_cast<uint64_t>(str_len + len_size)) {
+  if (buffer.length() < static_cast<uint64_t>(str_len) + static_cast<uint64_t>(len_size)) {
     return false;
   }
 
@@ -478,7 +486,7 @@ void CompactProtocolImpl::writeFieldBegin(Buffer::Instance& buffer, const std::s
 
 void CompactProtocolImpl::writeFieldBeginInternal(
     Buffer::Instance& buffer, FieldType field_type, int16_t field_id,
-    absl::optional<CompactFieldType> field_type_override) {
+    std::optional<CompactFieldType> field_type_override) {
   CompactFieldType compact_field_type;
   if (field_type_override.has_value()) {
     compact_field_type = field_type_override.value();

@@ -30,44 +30,18 @@ To configure traffic tapping, add an ``envoy.transport_sockets.tap`` transport s
 :ref:`configuration <envoy_v3_api_msg_extensions.filters.http.tap.v3.Tap>` to the listener
 or cluster. For a plain text socket this might look like:
 
-.. code-block:: yaml
-
-  transport_socket:
-    name: envoy.transport_sockets.tap
-    typed_config:
-      "@type": type.googleapis.com/envoy.extensions.transport_sockets.tap.v3.Tap
-      common_config:
-        static_config:
-          match_config:
-            any_match: true
-          output_config:
-            sinks:
-              - format: PROTO_BINARY
-                file_per_tap:
-                  path_prefix: /some/tap/path
-      transport_socket:
-        name: envoy.transport_sockets.raw_buffer
+.. yamlinclude:: _include/traffic_tapping_plain_text.yaml
+   :path:
+      static_resources.listeners[0]
+      filter_chains[0]
+      transport_socket
 
 For a TLS socket, this will be:
 
-.. code-block:: yaml
-
-  transport_socket:
-    name: envoy.transport_sockets.tap
-    typed_config:
-      "@type": type.googleapis.com/envoy.extensions.transport_sockets.tap.v3.Tap
-      common_config:
-        static_config:
-          match_config:
-            any_match: true
-          output_config:
-            sinks:
-              - format: PROTO_BINARY
-                file_per_tap:
-                  path_prefix: /some/tap/path
-      transport_socket:
-        name: envoy.transport_sockets.tls
-        typed_config: <TLS context>
+.. yamlinclude:: _include/traffic_tapping_ssl.yaml
+   :path:
+      static_resources.clusters[name=service-https]
+      transport_socket
 
 where the TLS context configuration replaces any existing :ref:`downstream
 <envoy_v3_api_msg_extensions.transport_sockets.tls.v3.DownstreamTlsContext>` or :ref:`upstream
@@ -102,6 +76,31 @@ emitted. When streaming, a series of :ref:`SocketStreamedTraceSegment
 
 See the :ref:`HTTP tap filter streaming <config_http_filters_tap_streaming>` documentation for more
 information. Most of the concepts overlap between the HTTP filter and the transport socket.
+
+Sampling
+--------
+
+Configure :ref:`tap_enabled <envoy_v3_api_field_config.tap.v3.TapConfig.tap_enabled>` to sample a
+fraction of connections. Only the configured fraction of connections proceeds to match-predicate
+evaluation; the remainder is not tapped and increments the ``cx_sampled_out`` statistic. The
+configured sampling rate is recorded on :ref:`configured_sample_rate
+<envoy_v3_api_field_data.tap.v3.TraceWrapper.configured_sample_rate>` of the first emitted
+``TraceWrapper`` segment of each trace, as with the HTTP filter.
+
+Statistics
+----------
+
+The tap filter emits statistics within the ``transport.tap.<stat_prefix>`` namespace.
+To customize the prefix used in these statistics, configure the :ref:`stats_prefix
+<envoy_v3_api_field_extensions.transport_sockets.tap.v3.SocketTapConfig.stats_prefix>` field accordingly.
+
+.. csv-table::
+  :header: Name, Type, Description
+  :widths: 1, 1, 2
+
+  buffered_submit, Counter, The total count of submissions triggered by buffered trace events
+  cx_sampled_out, Counter, Total connections short-circuited by ``tap_enabled`` sampling before match evaluation
+  streamed_submit, Counter, The total count of submissions triggered by streamed trace events
 
 PCAP generation
 ---------------

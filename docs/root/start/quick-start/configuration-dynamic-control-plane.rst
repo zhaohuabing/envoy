@@ -6,8 +6,12 @@ Configuration: Dynamic from control plane
 These instructions are slightly more complex as you must also set up a control plane to provide Envoy with its
 configuration.
 
-There are a number of control planes compatible with Envoy's API such as `Gloo <https://docs.solo.io/gloo/latest/>`_
-or `Istio <https://istio.io>`_.
+There are a number of control planes compatible with Envoy's API, for example:
+
+- Within the Envoy project you can leverage `Envoy Gateway <https://gateway.envoyproxy.io/docs/>`_
+- `Istio <https://istio.io>`_ provides a popular control plane for service meshes.
+
+You can find more control plane implementations, both CNCF Open Source control planes, and vendor provided control planes on the `Community page <https://www.envoyproxy.io/community>`_.
 
 You may also wish to explore implementing your own control plane, in which case the
 `Go Control Plane <https://github.com/envoyproxy/go-control-plane>`_ provides a reference implementation
@@ -32,11 +36,8 @@ The following sections walk through the dynamic configuration provided in the
 
 The :ref:`node <envoy_v3_api_field_config.bootstrap.v3.Bootstrap.node>` should specify ``cluster`` and ``id``.
 
-.. literalinclude:: _include/envoy-dynamic-control-plane-demo.yaml
-    :language: yaml
-    :linenos:
-    :lines: 1-5
-    :emphasize-lines: 1-3
+.. yamlinclude:: _include/envoy-dynamic-control-plane-demo.yaml
+    :path: node
 
 .. _start_quick_start_dynamic_dynamic_resources:
 
@@ -49,12 +50,8 @@ to connect for dynamic configuration updates.
 
 In this example, the configuration is provided by the ``xds_cluster`` configured below.
 
-.. literalinclude:: _include/envoy-dynamic-control-plane-demo.yaml
-    :language: yaml
-    :linenos:
-    :lines: 3-19
-    :lineno-start: 3
-    :emphasize-lines: 3-15
+.. yamlinclude:: _include/envoy-dynamic-control-plane-demo.yaml
+    :path: dynamic_resources
 
 .. _start_quick_start_dynamic_static_resources:
 
@@ -66,9 +63,5 @@ to retrieve dynamic configuration from.
 
 The ``xds_cluster`` is configured to query a control plane at http://my-control-plane:18000 .
 
-.. literalinclude:: _include/envoy-dynamic-control-plane-demo.yaml
-    :language: yaml
-    :linenos:
-    :lines: 17-38
-    :lineno-start: 17
-    :emphasize-lines: 3-20
+.. yamlinclude:: _include/envoy-dynamic-control-plane-demo.yaml
+    :path: static_resources

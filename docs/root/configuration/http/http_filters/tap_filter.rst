@@ -3,8 +3,8 @@
 Tap
 ===
 
+* This filter should be configured with the type URL ``type.googleapis.com/envoy.extensions.filters.http.tap.v3.Tap``.
 * :ref:`v3 API reference <envoy_v3_api_msg_extensions.filters.http.tap.v3.Tap>`
-* This filter should be configured with the name *envoy.filters.http.tap*.
 
 .. attention::
 
@@ -28,14 +28,12 @@ Example configuration
 
 Example filter configuration:
 
-.. code-block:: yaml
-
-  name: envoy.filters.http.tap
-  typed_config:
-    "@type": type.googleapis.com/envoy.extensions.filters.http.tap.v3.Tap
-    common_config:
-      admin_config:
-        config_id: test_config_id
+.. yamlinclude:: _include/tap-filter-admin.yaml
+    :path:
+       static_resources.listeners[name=listener_0]
+       filter_chains[0]
+       filters[name=envoy.filters.network.http_connection_manager]
+       typed_config.http_filters[name=envoy.filters.http.tap]
 
 The previous snippet configures the filter for control via the :http:post:`/tap` admin handler.
 See the following section for more details.
@@ -72,7 +70,7 @@ An example POST body:
 
   config_id: test_config_id
   tap_config:
-    match_config:
+    match:
       and_match:
         rules:
           - http_request_headers_match:
@@ -99,7 +97,7 @@ Another example POST body:
 
   config_id: test_config_id
   tap_config:
-    match_config:
+    match:
       or_match:
         rules:
           - http_request_headers_match:
@@ -126,7 +124,7 @@ Another example POST body:
 
   config_id: test_config_id
   tap_config:
-    match_config:
+    match:
       any_match: true
     output_config:
       sinks:
@@ -141,7 +139,7 @@ Another example POST body:
 
   config_id: test_config_id
   tap_config:
-    match_config:
+    match:
       and_match:
         rules:
           - http_request_headers_match:
@@ -169,9 +167,9 @@ conditions are met, the request will be tapped and streamed out to the admin end
 
 .. attention::
 
-  Searching for patterns in HTTP body is potentially cpu intensive. For each specified pattern, http body is scanned byte by byte to find a match.
+  Searching for patterns in HTTP body is potentially cpu intensive. For each specified pattern, HTTP body is scanned byte by byte to find a match.
   If multiple patterns are specified, the process is repeated for each pattern. If location of a pattern is known, ``bytes_limit`` should be specified
-  to scan only part of the http body.
+  to scan only part of the HTTP body.
 
 Output format
 -------------
@@ -192,17 +190,20 @@ An example of a streaming admin tap configuration that uses the :ref:`JSON_BODY_
 
   config_id: test_config_id
   tap_config:
-    match_config:
+    match:
       any_match: true
     output_config:
       sinks:
         - format: JSON_BODY_AS_STRING
           streaming_admin: {}
 
-Buffered body limits
---------------------
+Buffering Data
+--------------
 
-For buffered taps, Envoy will limit the amount of body data that is tapped to avoid OOM situations.
+Buffering data in tap requests can be done at two levels of granularity - buffering individual traces (downstream request & upstream response bodies) or buffering a set of traces.
+Both levels of granularity have separate controls to limit the amount of data buffered.
+
+When buffering individual traces, Envoy will limit the amount of body data that is tapped to avoid exhausting server memory.
 The default limit is 1KiB for both received (request) and transmitted (response) data. This is
 configurable via the :ref:`max_buffered_rx_bytes
 <envoy_v3_api_field_config.tap.v3.OutputConfig.max_buffered_rx_bytes>` and
@@ -210,6 +211,27 @@ configurable via the :ref:`max_buffered_rx_bytes
 <envoy_v3_api_field_config.tap.v3.OutputConfig.max_buffered_tx_bytes>` settings.
 
 .. _config_http_filters_tap_streaming:
+
+Envoy also supports buffering multiple traces internally via the ``buffered_admin`` sink type.
+This form of buffering is particularly useful for taps specifying a match configuration that is satisfied frequently.
+The post body using a buffered admin sink should specify ``max_traces`` which is the number of traces to buffer,
+and can optionally specify a ``timeout`` in seconds (Protobuf Duration), which is the maximum time the server
+should wait to accumulate ``max_traces`` before flushing the traces buffered so far to the client. Each individual
+buffered trace also adheres to the single trace buffer limits from above. This buffering behavior can also be implemented client side but
+requires non-trivial code for interpreting trace streams as they are not delimited.
+An example of a buffered admin tap configuration:
+
+.. code-block:: yaml
+
+  config_id: test_config_id
+  tap_config:
+    match:
+      any_match: true
+    output_config:
+      sinks:
+        - buffered_admin:
+            max_traces: 3
+            timeout: 0.2s
 
 Streaming matching
 ------------------
@@ -236,25 +258,12 @@ format should be used.
 
 An static filter configuration to enable streaming output looks like:
 
-.. code-block:: yaml
-
-  name: envoy.filters.http.tap
-  typed_config:
-    "@type": type.googleapis.com/envoy.extensions.filters.http.tap.v3.Tap
-    common_config:
-      static_config:
-        match_config:
-          http_response_headers_match:
-            headers:
-              - name: bar
-                string_match:
-                  exact: baz
-        output_config:
-          streaming: true
-          sinks:
-            - format: PROTO_BINARY_LENGTH_DELIMITED
-              file_per_tap:
-                path_prefix: /tmp/
+.. yamlinclude:: _include/tap-filter-streaming.yaml
+    :path:
+       static_resources.listeners[name=listener_0]
+       filter_chains[0]
+       filters[name=envoy.filters.network.http_connection_manager]
+       typed_config.http_filters[name=envoy.filters.http.tap]
 
 The previous configuration will match response headers, and as such will buffer request headers,
 body, and trailers until a match can be determined (buffered data limits still apply as described
@@ -280,10 +289,40 @@ might look like this:
 
 Etc.
 
+Sampling
+--------
+
+Configure :ref:`tap_enabled
+<envoy_v3_api_field_config.tap.v3.TapConfig.tap_enabled>` to sample a
+fraction of requests at the tap filter:
+
+.. yamlinclude:: _include/tap-filter-sampling.yaml
+    :path:
+       static_resources.listeners[name=listener_0]
+       filter_chains[0]
+       filters[name=envoy.filters.network.http_connection_manager]
+       typed_config.http_filters[name=envoy.filters.http.tap]
+       typed_config.common_config.static_config.tap_enabled
+
+When sampling is configured, only the configured fraction of requests
+proceeds to match-predicate evaluation. The remainder is short-circuited
+before any match state is allocated. Sampled-out requests increment the
+``rq_sampled_out`` filter stat. Sampling applies to whichever tap
+configuration is active, whether installed statically or through the
+``/tap`` admin endpoint.
+
+The configured sampling rate is recorded on
+:ref:`configured_sample_rate
+<envoy_v3_api_field_data.tap.v3.TraceWrapper.configured_sample_rate>` of the
+first emitted ``TraceWrapper`` segment of each tap trace. When a
+runtime override of ``runtime_key`` is active, the effective rate may
+differ from the recorded value. The :ref:`tap transport socket
+<operations_traffic_tapping>` supports the same per-connection sampling.
+
 Statistics
 ----------
 
-The tap filter outputs statistics in the *http.<stat_prefix>.tap.* namespace. The :ref:`stat prefix
+The tap filter outputs statistics in the ``http.<stat_prefix>.tap.`` namespace. The :ref:`stat prefix
 <envoy_v3_api_field_extensions.filters.network.http_connection_manager.v3.HttpConnectionManager.stat_prefix>`
 comes from the owning HTTP connection manager.
 
@@ -291,4 +330,5 @@ comes from the owning HTTP connection manager.
   :header: Name, Type, Description
   :widths: 1, 1, 2
 
+  rq_sampled_out, Counter, Total requests short-circuited by ``tap_enabled`` sampling before match evaluation
   rq_tapped, Counter, Total requests that matched and were tapped

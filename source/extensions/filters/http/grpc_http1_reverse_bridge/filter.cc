@@ -1,5 +1,7 @@
 #include "source/extensions/filters/http/grpc_http1_reverse_bridge/filter.h"
 
+#include <limits>
+
 #include "envoy/http/filter.h"
 #include "envoy/http/header_map.h"
 
@@ -9,6 +11,7 @@
 #include "source/common/grpc/status.h"
 #include "source/common/http/headers.h"
 #include "source/common/http/utility.h"
+#include "source/common/runtime/runtime_features.h"
 
 namespace Envoy {
 namespace Extensions {
@@ -81,10 +84,9 @@ Http::FilterHeadersStatus Filter::decodeHeaders(Http::RequestHeaderMap& headers,
   }
 
   // Disable filter per route config if applies
-  if (decoder_callbacks_->route() != nullptr) {
+  if (decoder_callbacks_->route()) {
     const auto* per_route_config =
-        Http::Utility::resolveMostSpecificPerFilterConfig<FilterConfigPerRoute>(
-            "envoy.filters.http.grpc_http1_reverse_bridge", decoder_callbacks_->route());
+        Http::Utility::resolveMostSpecificPerFilterConfig<FilterConfigPerRoute>(decoder_callbacks_);
     if (per_route_config != nullptr && per_route_config->disabled()) {
       enabled_ = false;
       return Http::FilterHeadersStatus::Continue;
@@ -94,7 +96,15 @@ Http::FilterHeadersStatus Filter::decodeHeaders(Http::RequestHeaderMap& headers,
   // If this is a gRPC request we:
   //  - mark this request as being gRPC
   //  - change the content-type to application/x-protobuf
-  if (Envoy::Grpc::Common::isGrpcRequestHeaders(headers)) {
+  // Only a POST request can be a gRPC request. This matches the connection manager's local reply
+  // classification (see the grpc_local_reply_requires_post runtime guard): a non-POST request with
+  // a gRPC content type and a body is passed through unbridged instead of being bridged and then
+  // answered with a reply that the connection manager formats as plain HTTP.
+  const bool grpc_request =
+      Runtime::runtimeFeatureEnabled("envoy.reloadable_features.grpc_local_reply_requires_post")
+          ? Envoy::Grpc::Common::isGrpcPostRequestHeaders(headers)
+          : Envoy::Grpc::Common::isGrpcRequestHeaders(headers);
+  if (grpc_request) {
     enabled_ = true;
 
     // We keep track of the original content-type to ensure that we handle
@@ -110,7 +120,7 @@ Http::FilterHeadersStatus Filter::decodeHeaders(Http::RequestHeaderMap& headers,
 
     // Clear the route cache to recompute the cache. This provides additional
     // flexibility around request modification through the route table.
-    decoder_callbacks_->clearRouteCache();
+    decoder_callbacks_->downstreamCallbacks()->clearRouteCache();
   }
 
   return Http::FilterHeadersStatus::Continue;
@@ -134,7 +144,7 @@ Http::FilterDataStatus Filter::decodeData(Buffer::Instance& buffer, bool) {
   return Http::FilterDataStatus::Continue;
 }
 
-Http::FilterHeadersStatus Filter::encodeHeaders(Http::ResponseHeaderMap& headers, bool) {
+Http::FilterHeadersStatus Filter::encodeHeaders(Http::ResponseHeaderMap& headers, bool end_stream) {
   if (enabled_) {
     absl::string_view content_type = headers.getContentTypeValue();
 
@@ -160,7 +170,8 @@ Http::FilterHeadersStatus Filter::encodeHeaders(Http::ResponseHeaderMap& headers
             absl::SimpleAtoi(length_headers[0]->value().getStringView().substr(
                                  0, length_headers[0]->value().getStringView().find(',')),
                              &response_message_length_)) {
-          headers.setContentLength(response_message_length_ + Grpc::GRPC_FRAME_HEADER_SIZE);
+          headers.setContentLength(static_cast<uint64_t>(response_message_length_) +
+                                   Grpc::GRPC_FRAME_HEADER_SIZE);
         } else {
           // If the response from upstream does not specify the content length, stand in an error
           // message.
@@ -171,15 +182,54 @@ Http::FilterHeadersStatus Filter::encodeHeaders(Http::ResponseHeaderMap& headers
           return Http::FilterHeadersStatus::StopIteration;
         }
       } else {
-        // If we are buffering the response, adjust content-length to account for the frame header
-        // that's added.
-        adjustContentLength(headers,
-                            [](auto length) { return length + Grpc::GRPC_FRAME_HEADER_SIZE; });
+        // If the upstream provided a Content-Length header, use it to stream the response
+        // instead of buffering the entire body. This avoids releasing all data in a single
+        // encodeData call which can overwhelm the H2 codec with too many frames at once.
+        auto length_header = headers.getContentLengthValue();
+        uint64_t content_length = 0;
+        if (!length_header.empty() && absl::SimpleAtoi(length_header, &content_length) &&
+            content_length > 0) {
+          // A single protobuf message cannot exceed 2GB.
+          if (content_length > std::numeric_limits<uint32_t>::max()) {
+            decoder_callbacks_->sendLocalReply(
+                Http::Code::OK, "envoy reverse bridge: upstream response too large for gRPC frame",
+                nullptr, Grpc::Status::WellKnownGrpcStatus::Internal,
+                RcDetails::get().GrpcBridgeFailedWrongContentLength);
+            return Http::FilterHeadersStatus::StopIteration;
+          }
+          response_message_length_ = static_cast<uint32_t>(content_length);
+          content_length_from_header_ = true;
+          headers.setContentLength(static_cast<uint64_t>(response_message_length_) +
+                                   Grpc::GRPC_FRAME_HEADER_SIZE);
+        } else {
+          // No Content-Length available; fall back to buffering the entire response.
+          adjustContentLength(headers,
+                              [](auto length) { return length + Grpc::GRPC_FRAME_HEADER_SIZE; });
+        }
       }
     }
     // We can only insert trailers at the end of data, so keep track of this value
     // until then.
     grpc_status_ = grpcStatusFromHeaders(headers);
+
+    // gRPC clients expect that the HTTP status will always be 200.
+    headers.setStatus(enumToInt(Http::Code::OK));
+
+    // This is a header-only response, and we should prepend the gRPC frame
+    // header directly.
+    if (end_stream && withhold_grpc_frames_) {
+      Envoy::Buffer::OwnedImpl data;
+      buildGrpcFrameHeader(data, 0);
+      encoder_callbacks_->addEncodedData(data, false);
+
+      // This call exists to ensure that the content-length is set correctly,
+      // regardless of whether we are withholding grpc frames above.
+      headers.setContentLength(Grpc::GRPC_FRAME_HEADER_SIZE);
+
+      // Insert grpc-status trailers to communicate the error code.
+      auto& trailers = encoder_callbacks_->addEncodedTrailers();
+      trailers.setGrpcStatus(grpc_status_);
+    }
   }
 
   return Http::FilterHeadersStatus::Continue;
@@ -191,9 +241,10 @@ Http::FilterDataStatus Filter::encodeData(Buffer::Instance& buffer, bool end_str
     return Http::FilterDataStatus::Continue;
   }
 
-  // If we're getting the response size from an upstream header, we can stream the response. The
-  // first chunk of data we encode needs the gRPC frame header prepended.
-  if (withhold_grpc_frames_ && response_size_header_ && !frame_header_added_) {
+  // If we know the response size (from response_size_header or Content-Length), we can stream
+  // the response. The first chunk of data we encode needs the gRPC frame header prepended.
+  if (withhold_grpc_frames_ && (response_size_header_ || content_length_from_header_) &&
+      !frame_header_added_) {
     buildGrpcFrameHeader(buffer, response_message_length_);
     frame_header_added_ = true;
   }
@@ -204,7 +255,7 @@ Http::FilterDataStatus Filter::encodeData(Buffer::Instance& buffer, bool end_str
     trailers.setGrpcStatus(grpc_status_);
 
     if (withhold_grpc_frames_) {
-      if (response_size_header_) {
+      if (response_size_header_ || content_length_from_header_) {
         if (upstream_response_bytes_ != response_message_length_) {
           encoder_callbacks_->sendLocalReply(
               Http::Code::OK, "envoy reverse bridge: upstream set incorrect content length",
@@ -222,7 +273,7 @@ Http::FilterDataStatus Filter::encodeData(Buffer::Instance& buffer, bool end_str
   }
 
   if (withhold_grpc_frames_) {
-    if (response_size_header_) {
+    if (response_size_header_ || content_length_from_header_) {
       return Http::FilterDataStatus::Continue;
     }
 
@@ -242,7 +293,7 @@ Http::FilterTrailersStatus Filter::encodeTrailers(Http::ResponseTrailerMap& trai
 
   trailers.setGrpcStatus(grpc_status_);
 
-  if (withhold_grpc_frames_ && !response_size_header_) {
+  if (withhold_grpc_frames_ && !response_size_header_ && !content_length_from_header_) {
     buildGrpcFrameHeader(buffer_, buffer_.length());
     encoder_callbacks_->addEncodedData(buffer_, false);
   }

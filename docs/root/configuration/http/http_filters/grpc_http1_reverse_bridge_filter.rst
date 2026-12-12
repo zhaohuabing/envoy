@@ -4,8 +4,8 @@ gRPC HTTP/1.1 reverse bridge
 ============================
 
 * gRPC :ref:`architecture overview <arch_overview_grpc>`
+* This filter should be configured with the type URL ``type.googleapis.com/envoy.extensions.filters.http.grpc_http1_reverse_bridge.v3.FilterConfig``.
 * :ref:`v3 API reference <envoy_v3_api_msg_extensions.filters.http.grpc_http1_reverse_bridge.v3.FilterConfig>`
-* This filter should be configured with the name *envoy.filters.http.grpc_http1_reverse_bridge*.
 
 This is a filter that enables converting an incoming gRPC request into a HTTP/1.1 request to allow
 a server that does not understand HTTP/2 or HTTP/3 or gRPC semantics to handle the request.
@@ -42,5 +42,14 @@ with the gRPC frame header and respond with gRPC formatted responses.
 How to disable HTTP/1.1 reverse bridge filter per route
 -------------------------------------------------------
 
-.. literalinclude:: _include/grpc-reverse-bridge-filter.yaml
-    :language: yaml
+.. yamlinclude:: _include/grpc-reverse-bridge-filter.yaml
+    :path:
+       static_resources.listeners[name=listener_0]
+       filter_chains[0]
+       filters[name=envoy.filters.network.http_connection_manager]
+       typed_config
+    :emphasize:
+       route_config.virtual_hosts[name=local_service]
+          routes[0]
+          typed_per_filter_config
+       http_filters[name=envoy.filters.http.grpc_http1_reverse_bridge]

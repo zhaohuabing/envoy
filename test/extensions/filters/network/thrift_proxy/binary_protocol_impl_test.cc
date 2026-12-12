@@ -35,7 +35,7 @@ public:
     EXPECT_FALSE(metadata_.hasFrameSize());
     EXPECT_FALSE(metadata_.hasProtocol());
     EXPECT_FALSE(metadata_.hasAppException());
-    EXPECT_EQ(metadata_.headers().size(), 0);
+    EXPECT_EQ(metadata_.requestHeaders().size(), 0);
   }
 
   void expectDefaultMetadata() { expectMetadata("-", MessageType::Oneway, 1); }
@@ -233,7 +233,7 @@ TEST_F(BinaryProtocolTest, ReadFieldBegin) {
     EXPECT_EQ(buffer.length(), 0);
   }
 
-  // field id < 0
+  // field id < 0 and allowed negative id
   {
     Buffer::OwnedImpl buffer;
     std::string name = "-";
@@ -243,12 +243,11 @@ TEST_F(BinaryProtocolTest, ReadFieldBegin) {
     buffer.writeByte(FieldType::I32);
     buffer.writeBEInt<int16_t>(-1);
 
-    EXPECT_THROW_WITH_MESSAGE(proto.readFieldBegin(buffer, name, field_type, field_id),
-                              EnvoyException, "invalid binary protocol field id -1");
-    EXPECT_EQ(name, "-");
-    EXPECT_EQ(field_type, FieldType::String);
-    EXPECT_EQ(field_id, 1);
-    EXPECT_EQ(buffer.length(), 3);
+    EXPECT_TRUE(proto.readFieldBegin(buffer, name, field_type, field_id));
+    EXPECT_EQ(name, "");
+    EXPECT_EQ(field_type, FieldType::I32);
+    EXPECT_EQ(field_id, -1);
+    EXPECT_EQ(buffer.length(), 0);
   }
 }
 
@@ -961,6 +960,73 @@ TEST_F(LaxBinaryProtocolTest, ReadMessageBegin) {
     EXPECT_FALSE(proto.readMessageBegin(buffer, metadata_));
     expectDefaultMetadata();
     EXPECT_EQ(buffer.length(), 9);
+  }
+
+  // Name length that wraps 32-bit arithmetic in the insufficient-data check
+  {
+    Buffer::OwnedImpl buffer;
+    resetMetadata();
+
+    buffer.writeBEInt<uint32_t>(0xFFFFFFF7); // name length
+    addRepeated(buffer, 5, 'x');
+
+    bool result = true;
+    EXPECT_NO_THROW(result = proto.readMessageBegin(buffer, metadata_));
+    EXPECT_FALSE(result);
+    expectDefaultMetadata();
+    EXPECT_EQ(buffer.length(), 9);
+  }
+
+  // Name length whose wrapped peek offset lands inside the length field itself
+  {
+    Buffer::OwnedImpl buffer;
+    resetMetadata();
+
+    buffer.writeBEInt<uint32_t>(0xFFFFFFFF); // name length
+    addRepeated(buffer, 5, 'x');
+
+    bool result = true;
+    EXPECT_NO_THROW(result = proto.readMessageBegin(buffer, metadata_));
+    EXPECT_FALSE(result);
+    expectDefaultMetadata();
+    EXPECT_EQ(buffer.length(), 9);
+  }
+
+  // Name length >= 0xFFFFFFFC when buffer length is sufficient must peek msg_type at 64-bit
+  // offset (name_len + 4) rather than wrapping 32-bit arithmetic into the length prefix bytes
+  {
+    class LargeOffsetBuffer : public Buffer::OwnedImpl {
+    public:
+      LargeOffsetBuffer(uint32_t name_len, int8_t msg_type)
+          : reported_len_(static_cast<uint64_t>(name_len) + 9),
+            msg_type_offset_(static_cast<uint64_t>(name_len) + 4), msg_type_(msg_type) {
+        writeBEInt<uint32_t>(name_len);
+      }
+      uint64_t length() const override { return reported_len_; }
+      void copyOut(size_t start, uint64_t size, void* data) const override {
+        if (start == msg_type_offset_ && size == 1) {
+          *static_cast<int8_t*>(data) = msg_type_;
+          return;
+        }
+        Buffer::OwnedImpl::copyOut(start, size, data);
+      }
+
+    private:
+      const uint64_t reported_len_;
+      const uint64_t msg_type_offset_;
+      const int8_t msg_type_;
+    };
+
+    const int8_t invalid_type = static_cast<int8_t>(MessageType::LastMessageType) + 1;
+    for (uint32_t name_len : {0xFFFFFFFCU, 0xFFFFFFFDU, 0xFFFFFFFEU, 0xFFFFFFFFU}) {
+      LargeOffsetBuffer buffer(name_len, invalid_type);
+      resetMetadata();
+
+      EXPECT_THROW_WITH_MESSAGE(
+          proto.readMessageBegin(buffer, metadata_), EnvoyException,
+          fmt::format("invalid (lax) binary protocol message type {}", invalid_type));
+      expectDefaultMetadata();
+    }
   }
 
   // Named message

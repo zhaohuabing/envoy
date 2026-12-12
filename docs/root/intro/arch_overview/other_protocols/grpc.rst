@@ -11,6 +11,14 @@ application layer:
 * gRPC makes use of trailers to convey request status. Envoy is one of very few HTTP proxies
   that correctly supports trailers and is thus one of the few proxies that can transport
   gRPC requests and responses.
+* Envoy sends gRPC-style local replies (a trailers-only ``200`` response with ``grpc-status`` and,
+  when present, ``grpc-message`` headers) to gRPC requests. By default a request is treated as gRPC
+  for this purpose only if it has a gRPC content type and uses the ``POST`` method, as the `gRPC over
+  HTTP/2 protocol <https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md>`_ requires. A
+  request with a gRPC content type and another method gets an ordinary HTTP local reply (for
+  ``HEAD``, its headers without a body). The previous behavior, which treated any request with a
+  gRPC content type as gRPC, can be restored by setting the runtime guard
+  ``envoy.reloadable_features.grpc_local_reply_requires_post`` to ``false``.
 * The gRPC runtime for some languages is relatively immature. See :ref:`below <arch_overview_grpc_bridging>`
   for an overview of filters that can help bring gRPC to more languages.
 * gRPC-Web is supported by a :ref:`filter <config_http_filters_grpc_web>` that allows a gRPC-Web
@@ -20,13 +28,15 @@ application layer:
 * gRPC-JSON transcoder is supported by a :ref:`filter <config_http_filters_grpc_json_transcoder>`
   that allows a RESTful JSON API client to send requests to Envoy over HTTP and get proxied to a
   gRPC service.
+* gRPC-JSON reverse transcoder is supported by a :ref:`filter <config_http_filters_grpc_json_reverse_transcoder>`
+  that allows a gRPC client to send requests to Envoy and get proxied to a RESTful JSON API service.
 
 .. _arch_overview_grpc_bridging:
 
 gRPC bridging
 -------------
 
-Envoy supports two gRPC bridges:
+Envoy supports multiple gRPC bridges:
 
 * :ref:`grpc_http1_bridge filter <config_http_filters_grpc_bridge>` which allows gRPC requests to be sent to Envoy over
   HTTP/1.1. Envoy then translates the requests to HTTP/2 or HTTP/3 for transport to the target server. The response is translated back to HTTP/1.1.
@@ -34,6 +44,9 @@ Envoy supports two gRPC bridges:
 * :ref:`grpc_http1_reverse_bridge filter <config_http_filters_grpc_http1_reverse_bridge>` which allows gRPC requests to be sent to Envoy
   and then translated to HTTP/1.1 when sent to the upstream. The response is then converted back into gRPC when sent to the downstream.
   This filter can also optionally manage the gRPC frame header, allowing the upstream to not have to be gRPC aware at all.
+* :ref:`connect_grpc_bridge filter <config_http_filters_connect_grpc_bridge>` which allows Connect requests to be sent to Envoy.
+  Envoy then translates the requests to gRPC to be sent to the upstream. The response is converted back into the Connect protocol
+  to be sent back to the downstream. HTTP/1.1 requests will be upgraded to HTTP/2 or HTTP/3 when needed.
 
 .. _arch_overview_grpc_services:
 

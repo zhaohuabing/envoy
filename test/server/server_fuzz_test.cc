@@ -1,22 +1,22 @@
 #include <fstream>
 
-#include "envoy/config/bootstrap/v3/bootstrap.pb.h"
+#include "envoy/config/bootstrap/v3/bootstrap.pb.validate.h"
 #include "envoy/config/core/v3/address.pb.h"
 
 #include "source/common/common/random_generator.h"
 #include "source/common/network/address_impl.h"
 #include "source/common/thread_local/thread_local_impl.h"
+#include "source/server/instance_impl.h"
 #include "source/server/listener_hooks.h"
-#include "source/server/server.h"
 
-#include "test/common/runtime/utility.h"
 #include "test/fuzz/fuzz_runner.h"
 #include "test/integration/server.h"
 #include "test/mocks/server/hot_restart.h"
 #include "test/mocks/server/options.h"
-#include "test/mocks/stats/mocks.h"
 #include "test/test_common/environment.h"
+#include "test/test_common/file_system_for_test.h"
 #include "test/test_common/test_time.h"
+#include "test/test_common/thread_factory_for_test.h"
 
 namespace Envoy {
 namespace Server {
@@ -104,9 +104,37 @@ bool validateLbSubsetConfig(const envoy::config::bootstrap::v3::Bootstrap& input
   return true;
 }
 
+bool validateUpstreamConfig(const envoy::config::bootstrap::v3::Bootstrap& input) {
+  for (auto const& cluster : input.static_resources().clusters()) {
+    if (Envoy::Config::Utility::getFactory<Envoy::Router::GenericConnPoolFactory>(
+            cluster.upstream_config()) == nullptr) {
+      ENVOY_LOG_MISC(debug, "upstream_config: typed config {} invalid",
+                     cluster.upstream_config().DebugString());
+      return false;
+    }
+  }
+  return true;
+}
+
 DEFINE_PROTO_FUZZER(const envoy::config::bootstrap::v3::Bootstrap& input) {
+  try {
+    TestUtility::validate(input);
+  } catch (const ProtoValidationException& e) {
+    ENVOY_LOG_MISC(debug, "ProtoValidationException: {}", e.what());
+    return;
+  }
 
   if (!validateLbSubsetConfig(input)) {
+    return;
+  }
+  if (!validateUpstreamConfig(input)) {
+    return;
+  }
+  // CustomInlineHeaderRegistry is process-wide and is finalized during the first server
+  // initialization. libFuzzer runs many inputs (and re-runs inputs for leak detection) in one
+  // process, so registering custom inline headers again would trip
+  // ASSERT(!mutableFinalized<type>()). Envoy only initializes once per process, so skip these.
+  if (input.inline_headers_size() > 0) {
     return;
   }
 
@@ -124,7 +152,7 @@ DEFINE_PROTO_FUZZER(const envoy::config::bootstrap::v3::Bootstrap& input) {
   {
     const std::string bootstrap_path = test_env.temporaryPath("bootstrap.pb_text");
     std::ofstream bootstrap_file(bootstrap_path);
-    bootstrap_file << makeHermeticPathsAndPorts(test_env, input).DebugString();
+    bootstrap_file << MessageUtil::toTextProto(makeHermeticPathsAndPorts(test_env, input));
     options.config_path_ = bootstrap_path;
     options.log_level_ = Fuzz::Runner::logLevel();
   }
@@ -132,15 +160,19 @@ DEFINE_PROTO_FUZZER(const envoy::config::bootstrap::v3::Bootstrap& input) {
   std::unique_ptr<InstanceImpl> server;
   try {
     server = std::make_unique<InstanceImpl>(
-        init_manager, options, test_time.timeSystem(),
-        std::make_shared<Network::Address::Ipv4Instance>("127.0.0.1"), hooks, restart, stats_store,
-        fakelock, component_factory, std::make_unique<Random::RandomGeneratorImpl>(),
-        thread_local_instance, Thread::threadFactoryForTest(), Filesystem::fileSystemForTest(),
-        nullptr);
+        init_manager, options, test_time.timeSystem(), hooks, restart, stats_store, fakelock,
+        std::make_unique<Random::RandomGeneratorImpl>(), thread_local_instance,
+        Thread::threadFactoryForTest(), Filesystem::fileSystemForTest(), nullptr);
+    server->initialize(std::make_shared<Network::Address::Ipv4Instance>("127.0.0.1"),
+                       component_factory);
   } catch (const EnvoyException& ex) {
     ENVOY_LOG_MISC(debug, "Controlled EnvoyException exit: {}", ex.what());
     return;
   }
+  // Ensure the event loop gets at least one event to end the test.
+  auto end_timer =
+      server->dispatcher().createTimer([]() { ENVOY_LOG_MISC(trace, "server timer fired"); });
+  end_timer->enableTimer(std::chrono::milliseconds(5000));
   // If we were successful, run any pending events on the main thread's dispatcher loop. These might
   // be, for example, pending DNS resolution callbacks. If they generate exceptions, we want to
   // explode and fail the test, hence we do this outside of the try-catch above.

@@ -31,14 +31,6 @@ Once you have :ref:`installed Envoy <install>`, you can check the version inform
                envoyproxy/|envoy_docker_image| \
                    --version
          ...
-   .. tab:: Docker (Windows Image)
-
-      .. substitution-code-block:: powershell
-
-         PS> docker run --rm
-               'envoyproxy/|envoy_windows_docker_image|'
-                  --version
-         ...
 
 .. _start_quick_start_help:
 
@@ -64,15 +56,6 @@ flag:
          $ docker run --rm \
                envoyproxy/|envoy_docker_image| \
                    --help
-         ...
-
-   .. tab:: Docker (Windows Image)
-
-      .. substitution-code-block:: powershell
-
-         PS> docker run --rm
-               'envoyproxy/|envoy_windows_docker_image|'
-                    --help
          ...
 
 .. _start_quick_start_config:
@@ -124,33 +107,6 @@ Envoy will parse the config file according to the file extension, please see the
                    -c /envoy-custom.yaml
          ...
 
-   .. tab:: Docker (Windows Image)
-
-      You can start the Envoy Docker image without specifying a configuration file, and
-      it will use the demo config by default.
-
-      .. substitution-code-block:: powershell
-
-         PS> docker run --rm -it
-               -p '9901:9901'
-               -p '10000:10000'
-               'envoyproxy/|envoy_windows_docker_image|'
-         ...
-
-      To specify a custom configuration you can mount the config into the container, and specify the path with ``-c``.
-
-      Assuming you have a custom configuration in the current directory named ``envoy-custom.yaml``, from PowerShell run:
-
-      .. substitution-code-block:: powershell
-
-         PS> docker run --rm -it
-               -v "$PWD\:`"C:\envoy-configs`""
-               -p '9901:9901'
-               -p '10000:10000'
-               'envoyproxy/|envoy_windows_docker_image|'
-                   -c 'C:\envoy-configs\envoy-custom.yaml'
-         ...
-
 Check Envoy is proxying on http://localhost:10000.
 
 .. code-block:: console
@@ -174,13 +130,12 @@ This option can only be specified once.
 
 Save the following snippet to ``envoy-override.yaml``:
 
-.. code-block:: yaml
+.. yamlinclude:: _include/envoy-override.yaml
+    :path: admin
 
-   admin:
-     address:
-       socket_address:
-         address: 127.0.0.1
-         port_value: 9902
+.. warning::
+
+  If you run Envoy inside a Docker container you may wish to use ``0.0.0.0``. Exposing the admin interface in this way may give unintended control of your Envoy server. Please see the :ref:`admin section <start_quick_start_admin_config>` for more information.
 
 Next, start the Envoy server using the override configuration:
 
@@ -197,6 +152,8 @@ Next, start the Envoy server using the override configuration:
 
       On Windows run:
 
+      .. include:: ../../_include/windows_support_ended.rst
+
       .. code-block:: powershell
 
          $ envoy -c envoy-demo.yaml --config-yaml "$(Get-Content -Raw envoy-override.yaml)"
@@ -212,18 +169,6 @@ Next, start the Envoy server using the override configuration:
                envoyproxy/|envoy_docker_image| \
                    -c /etc/envoy/envoy.yaml \
                    --config-yaml "$(cat envoy-override.yaml)"
-         ...
-
-   .. tab:: Docker (Windows Image)
-
-      .. substitution-code-block:: powershell
-
-         PS> docker run --rm -it
-               -p '9902:9902'
-               -p '10000:10000'
-               'envoyproxy/|envoy_windows_docker_image|'
-                  -c 'C:\ProgramData\envoy.yaml'
-                  --config-yaml "$(Get-Content -Raw envoy-override.yaml)"
          ...
 
 The Envoy admin interface should now be available on http://localhost:9902.
@@ -299,20 +244,6 @@ For invalid configuration the process will print the errors and exit with ``1``.
          [2020-11-08 12:36:06.549][11][info][config] [source/server/configuration_impl.cc:121] loading stats sink configuration
          configuration 'my-envoy-config.yaml' OK
 
-   .. tab:: Docker (Windows Image)
-
-      .. substitution-code-block:: powershell
-
-         PS> docker run --rm -it
-               -v "$PWD\:`"C:\envoy-configs`""
-               -p '9901:9901'
-               -p '10000:10000'
-               'envoyproxy/|envoy_windows_docker_image|'
-                  --mode validate
-                  -c 'C:\envoy-configs\my-envoy-config.yaml'
-
-         configuration 'my-envoy-config.yaml' OK
-
 Envoy logging
 -------------
 
@@ -342,24 +273,6 @@ This can be overridden using :option:`--log-path`.
                    -c /etc/envoy/envoy.yaml \
                    --log-path logs/custom.log
 
-   .. tab:: Docker (Windows Image)
-
-      .. substitution-code-block:: powershell
-
-            PS> mkdir logs
-            PS> docker run --rm -it
-                  -p '10000:10000'
-                  -v "$PWD\logs\:`"C:\logs`""
-                  'envoyproxy/|envoy_windows_docker_image|'
-                     -c 'C:\ProgramData\envoy.yaml'
-                     --log-path 'C:\logs\custom.log'
-
-      .. note::
-
-         Envoy on a Windows system Envoy will output to ``CON`` by default.
-
-         This can also be used as a logging path when configuring logging.
-
 :ref:`Access log <arch_overview_access_logs>` paths can be set for the
 :ref:`admin interface <start_quick_start_admin>`, and for configured
 :ref:`listeners <envoy_v3_api_file_envoy/config/listener/v3/listener.proto>`.
@@ -368,12 +281,12 @@ The :download:`demo configuration <_include/envoy-demo.yaml>` is configured with
 :ref:`listener <envoy_v3_api_file_envoy/config/listener/v3/listener.proto>` that logs access
 to ``/dev/stdout``:
 
-.. literalinclude:: _include/envoy-demo.yaml
-   :language: yaml
-   :linenos:
-   :lineno-start: 12
-   :lines: 12-22
-   :emphasize-lines: 4-7
+.. yamlinclude:: _include/envoy-demo.yaml
+   :path:
+      static_resources.listeners[name=listener_0]
+      filter_chains[0]
+      filters[name=envoy.filters.network.http_connection_manager]
+      typed_config.access_log
 
 The default configuration in the Envoy Docker container also logs access in this way.
 
@@ -385,6 +298,23 @@ Some Envoy :ref:`filters and extensions <api-v3_config>` may also have additiona
 
 Envoy can be configured to log to :ref:`different formats <config_access_log>`, and to
 :ref:`different outputs <api-v3_config_accesslog>` in addition to files and ``stdout/err``.
+
+Envoy networking
+----------------
+
+By default Envoy can use both IPv4 and IPv6 networks.
+
+If your environment does not support IPv6 you should disable it.
+
+This may be the case when using Docker on a non-linux host (see here for more information regarding
+`IPv6 support in Docker <https://docs.docker.com/config/daemon/ipv6/>`_).
+
+You can disable IPv6 by setting the ``dns_lookup_family`` to ``V4_ONLY`` in your configuration as follows:
+
+.. yamlinclude:: _include/envoy-demo.yaml
+   :path:
+      static_resources.clusters[name=service_envoyproxy_io]
+      dns_lookup_family
 
 Debugging Envoy
 ---------------
@@ -429,19 +359,6 @@ which are set to ``debug`` and ``trace`` respectively.
                    -l off \
                    --component-log-level upstream:debug,connection:trace
          ...
-
-   .. tab:: Docker (Windows Image)
-
-      .. substitution-code-block:: powershell
-
-            PS> mkdir logs
-            PS> docker run --rm -it
-                  -p '10000:10000'
-                  envoyproxy/|envoy_windws_docker_image|
-                     -c 'C:\ProgramData\envoy.yaml'
-                     -l off
-                     --component-log-level 'upstream:debug,connection:trace'
-            ...
 
 .. tip::
 

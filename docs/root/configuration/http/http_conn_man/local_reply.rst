@@ -15,28 +15,23 @@ Features:
 Local reply content modification
 --------------------------------
 
-The local response content returned by Envoy can be customized. A list of :ref:`mappers <envoy_v3_api_field_extensions.filters.network.http_connection_manager.v3.LocalReplyConfig.mappers>` can be specified. Each mapper must have a :ref:`filter <envoy_v3_api_field_config.accesslog.v3.AccessLog.filter>`. It may have following rewrite rules; a :ref:`status_code <envoy_v3_api_field_extensions.filters.network.http_connection_manager.v3.ResponseMapper.status_code>` rule to rewrite response code, a :ref:`headers_to_add <envoy_v3_api_field_extensions.filters.network.http_connection_manager.v3.ResponseMapper.headers_to_add>` rule to add/override/append response HTTP headers, a :ref:`body <envoy_v3_api_field_extensions.filters.network.http_connection_manager.v3.ResponseMapper.body>` rule to rewrite the local reply body and a :ref:`body_format_override <envoy_v3_api_field_extensions.filters.network.http_connection_manager.v3.ResponseMapper.body_format_override>` to specify the response body format. Envoy checks each ``mapper`` according to the specified order until the first one is matched. If a ``mapper`` is matched, all its rewrite rules will apply.
+The local response content returned by Envoy can be customized. A list of :ref:`mappers <envoy_v3_api_field_extensions.filters.network.http_connection_manager.v3.LocalReplyConfig.mappers>` can be specified. Each mapper must have a :ref:`filter <envoy_v3_api_field_config.accesslog.v3.AccessLog.filter>`. It may have following rewrite rules; a :ref:`status_code <envoy_v3_api_field_extensions.filters.network.http_connection_manager.v3.ResponseMapper.status_code>` rule to rewrite response code, a :ref:`headers_to_add <envoy_v3_api_field_extensions.filters.network.http_connection_manager.v3.ResponseMapper.headers_to_add>` rule to add/override/append response HTTP headers, a :ref:`body <envoy_v3_api_field_extensions.filters.network.http_connection_manager.v3.ResponseMapper.body>` rule to rewrite the local reply body and a :ref:`body_format_override <envoy_v3_api_field_extensions.filters.network.http_connection_manager.v3.ResponseMapper.body_format_override>` to specify the response body format. Envoy checks each ``mapper`` according to the specified order until the first one is matched. If a ``mapper`` is matched, all its rewrite rules will apply in the following order:
+
+1. ``body`` — the static response body text is set.
+2. ``headers_to_add`` — response headers are evaluated. Substitution variables such as ``%RESPONSE_CODE%`` resolve to the **original** response code at this point.
+3. ``status_code`` — the response code is rewritten. This updates both the response headers and the stream info.
+4. ``body_format_override`` (or the fallback ``body_format``) — the response body is formatted. Substitution variables such as ``%RESPONSE_CODE%`` resolve to the **overridden** response code.
+
+Because of this ordering, ``%RESPONSE_CODE%`` can have different values in ``headers_to_add`` (original code) and ``body_format_override`` (overridden code). If you need the original response code in the body, you can capture it in a response header via ``headers_to_add`` and reference it in the body format using ``%RESP(header-name)%``.
 
 Example of a LocalReplyConfig
 
-.. code-block::
-
-  mappers:
-  - filter:
-      status_code_filter:
-        comparison:
-          op: EQ
-          value:
-            default_value: 400
-            runtime_key: key_b
-    headers_to_add:
-      - header:
-          key: "foo"
-          value: "bar"
-        append: false
-    status_code: 401
-    body:
-      inline_string: "not allowed"
+.. yamlinclude:: _include/local-reply-content.yaml
+    :path:
+       static_resources.listeners[name=listener_0]
+       filter_chains[0]
+       filters[name=envoy.filters.network.http_connection_manager]
+       typed_config.local_reply_config
 
 In above example, if the status_code is 400,  it will be rewritten to 401, the response body will be rewritten to as "not allowed".
 
@@ -53,29 +48,11 @@ Optionally, content-type can be modified further via :ref:`content_type <envoy_v
 
 Example of a LocalReplyConfig with ``body_format`` field.
 
-.. code-block::
-
-  mappers:
-  - filter:
-      status_code_filter:
-        comparison:
-          op: EQ
-          value:
-            default_value: 400
-            runtime_key: key_b
-    status_code: 401
-    body_format_override:
-      text_format: "<h1>%LOCAL_REPLY_BODY% %REQ(:path)%</h1>"
-      content_type: "text/html; charset=UTF-8"
-  - filter:
-      status_code_filter:
-        comparison:
-          op: EQ
-          value:
-            default_value: 500
-            runtime_key: key_b
-    status_code: 501
-  body_format:
-    text_format: "%LOCAL_REPLY_BODY% %RESPONSE_CODE%"
+.. yamlinclude:: _include/local-reply-format.yaml
+    :path:
+       static_resources.listeners[name=listener_0]
+       filter_chains[0]
+       filters[name=envoy.filters.network.http_connection_manager]
+       typed_config.local_reply_config
 
 In above example, there is a ``body_format_override`` inside the first ``mapper`` with a filter matching ``status_code == 400``. It generates the response body in plain text format by concatenating %LOCAL_REPLY_BODY% with the ``:path`` request header. It is only used when the first mapper is matched. There is a ``body_format`` at the bottom of the config and at the same level as field ``mappers``. It is used when non of the mappers is matched or the matched mapper doesn't have its own ``body_format_override`` specified.

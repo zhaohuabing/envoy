@@ -3,8 +3,8 @@
 Original Source
 ===============
 
+* This filter should be configured with the type URL ``type.googleapis.com/envoy.extensions.filters.listener.original_src.v3.OriginalSrc``.
 * :ref:`Listener filter v3 API reference <envoy_v3_api_msg_extensions.filters.listener.original_src.v3.OriginalSrc>`
-* This filter should be configured with the name *envoy.filters.listener.original_src*.
 
 The original source listener filter replicates the downstream remote address of the connection on
 the upstream side of Envoy. For example, if a downstream connection connects to Envoy with IP
@@ -13,6 +13,10 @@ address ``10.1.2.3``, then Envoy will connect to the upstream with source IP ``1
 .. note::
 
  This filter is not supported on Windows.
+
+.. note::
+
+ The CAP_NET_ADMIN capability is required on Linux.
 
 Interaction with Proxy Protocol
 --------------------------------
@@ -67,18 +71,8 @@ The following example configures Envoy to use the original source for all connec
 8888. It uses Proxy Protocol to determine the downstream remote address. All upstream packets are
 marked with 123.
 
-.. code-block:: yaml
-
-  listeners:
-  - address:
-      socket_address:
-        address: 0.0.0.0
-        port_value: 8888
-    listener_filters:
-      - name: envoy.filters.listener.proxy_protocol
-        typed_config:
-          "@type": type.googleapis.com/envoy.extensions.filters.listener.proxy_protocol.v3.ProxyProtocol
-      - name: envoy.filters.listener.original_src
-        typed_config:
-          "@type": type.googleapis.com/envoy.extensions.filters.listener.original_src.v3.OriginalSrc
-          mark: 123
+.. yamlinclude:: _include/original-src-filter.yaml
+    :path: static_resources.listeners[name=listener_0]
+    :emphasize:
+       address
+       listener_filters
